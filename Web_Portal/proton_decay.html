@@ -1,0 +1,264 @@
+<!DOCTYPE html>
+<html lang="pl">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>Symulacja Rozpadu Protonu (Pati-Salam / SHZ-BCC)</title>
+    <style>
+        body { margin: 0; overflow: hidden; background-color: #050505; color: #fff; font-family: 'Segoe UI', Tahoma, Geneva, Verdana, sans-serif; }
+        canvas { display: block; }
+        #ui-panel {
+            position: absolute; top: 20px; left: 20px; z-index: 10;
+            background: rgba(15, 15, 20, 0.85); padding: 20px; border-radius: 12px;
+            border: 1px solid #444; pointer-events: none; width: 340px;
+            backdrop-filter: blur(8px);
+        }
+        h2 { margin: 0 0 10px 0; font-size: 18px; color: #ff3366;}
+        h3 { margin: 15px 0 5px 0; font-size: 14px; color: #fff;}
+        p { margin: 0 0 10px 0; font-size: 13px; line-height: 1.5; color: #bbb;}
+        .highlight { color: #00ffcc; font-weight: bold; }
+        #phase-text {
+            font-size: 16px; font-weight: bold; color: #ffcc00; margin-top: 15px;
+            padding: 10px; background: rgba(255,200,0,0.1); border-radius: 6px;
+            text-align: center; border: 1px solid rgba(255,200,0,0.3);
+        }
+    </style>
+</head>
+<body>
+    <div id="ui-panel">
+        <h2>Rozpad Protonu w SHZ-BCC</h2>
+        <p>Model osadzony w symetrii <b>Pati-Salama SU(4)</b>, gdzie lepton jest traktowany jako 4. kolor kwarku.</p>
+        
+        <div id="phase-text">Faza 1: Stabilny Proton</div>
+
+        <p style="margin-top: 15px;"><b>Przebieg reakcji:</b></p>
+        <p>1. <span style="color:#ff5555">Kwark Up</span> i <span style="color:#5555ff">Kwark Down</span> zbliżają się.</p>
+        <p>2. Skala $M_{BCC} \sim 10^{16}$ GeV pozwala na wymianę <b style="color:#cc55ff">Bozonu X (Leptokwarku)</b>.</p>
+        <p>3. Powstaje <b style="color:#ffff55">Pozyton ($e^+$)</b> oraz <b style="color:#aaaaaa">Anty-Down ($\bar{d}$)</b>.</p>
+        <p>4. Anty-d wiąże się z resztą protonu tworząc <b style="color:#ffffff">Pion ($\pi^0$)</b>.</p>
+        <p>5. Pion ulega szybkiej anihilacji do dwóch <b style="color:#00ffff">Fotonów ($\gamma$)</b>.</p>
+        <p style="margin-top: 10px; font-size: 11px; color: #777;">[ Animacja zapętlona. Obracaj widok myszką. ]</p>
+    </div>
+    
+    <canvas id="decayCanvas"></canvas>
+
+    <script>
+        const canvas = document.getElementById('decayCanvas');
+        const ctx = canvas.getContext('2d');
+        let w, h, cx, cy;
+
+        function resize() {
+            w = window.innerWidth; h = window.innerHeight;
+            canvas.width = w; canvas.height = h;
+            cx = w / 2; cy = h / 2;
+        }
+        window.addEventListener('resize', resize);
+        resize();
+
+        let rotX = 0.2, rotY = 0.5, zoom = Math.min(w, h) / 400;
+        let isDragging = false;
+        let lastX, lastY;
+
+        window.addEventListener('mousedown', e => { isDragging = true; lastX = e.clientX; lastY = e.clientY; });
+        window.addEventListener('mouseup', () => isDragging = false);
+        window.addEventListener('mousemove', e => {
+            if (isDragging) {
+                rotY -= (e.clientX - lastX) * 0.01;
+                rotX -= (e.clientY - lastY) * 0.01;
+                lastX = e.clientX; lastY = e.clientY;
+            }
+        });
+
+        const FL = 800;
+        function project(x, y, z) {
+            let x1 = x * Math.cos(rotY) - z * Math.sin(rotY);
+            let z1 = x * Math.sin(rotY) + z * Math.cos(rotY);
+            let y1 = y * Math.cos(rotX) - z1 * Math.sin(rotX);
+            let z2 = y * Math.sin(rotX) + z1 * Math.cos(rotX);
+            let scale = FL / (FL + z2 * zoom);
+            return { x: cx + x1 * zoom * scale, y: cy + y1 * zoom * scale, z: z2, s: scale };
+        }
+
+        function drawSphere(p, radius, color, blurColor = null) {
+            if (p.z < -FL/zoom) return; // za kamerą
+            ctx.beginPath();
+            ctx.arc(p.x, p.y, Math.max(0.1, radius * p.s), 0, Math.PI * 2);
+            ctx.fillStyle = color;
+            if (blurColor) {
+                ctx.shadowBlur = 20 * p.s;
+                ctx.shadowColor = blurColor;
+            }
+            ctx.fill();
+            ctx.shadowBlur = 0;
+        }
+
+        let time = 0;
+        const phaseEl = document.getElementById('phase-text');
+        
+        // Cząstki tła (morze Diraca / fluktuacje próżni)
+        const bgParticles = Array.from({length: 100}).map(() => ({
+            x: (Math.random()-0.5)*800, y: (Math.random()-0.5)*800, z: (Math.random()-0.5)*800, r: Math.random()*2
+        }));
+
+        let trails = []; // ślady rozpadu
+
+        function draw() {
+            ctx.fillStyle = 'rgba(5, 5, 5, 0.3)'; // lekki motion blur
+            ctx.fillRect(0, 0, w, h);
+            time += 0.015;
+
+            // Fazy animacji (cykl ~10 sekund -> max time = 10)
+            let t = time % 12;
+            
+            let phaseStr = "";
+            let phaseColor = "";
+
+            // Pozycje bazowe kwarków
+            let u1 = {x: 0, y: 0, z: 0, r: 15, c: '#ff3333', name: 'u', show: true};
+            let u2 = {x: 0, y: 0, z: 0, r: 15, c: '#33ff33', name: 'u', show: true};
+            let d1 = {x: 0, y: 0, z: 0, r: 15, c: '#3333ff', name: 'd', show: true};
+            
+            // Produkty rozpadu
+            let ePlus = {x: 0, y: 0, z: 0, r: 8, c: '#ffff55', blur: '#ffffaa', name: 'e+', show: false};
+            let xBoson = {x: 0, y: 0, z: 0, r: 10, c: '#cc55ff', blur: '#ee88ff', name: 'X', show: false};
+            let pion = {x: 0, y: 0, z: 0, r: 20, c: '#dddddd', blur: '#ffffff', name: 'π⁰', show: false};
+            let g1 = {x: 0, y: 0, z: 0, r: 5, c: '#00ffff', blur: '#00ffff', name: 'γ', show: false};
+            let g2 = {x: 0, y: 0, z: 0, r: 5, c: '#00ffff', blur: '#00ffff', name: 'γ', show: false};
+
+            if (t < 3) {
+                // Faza 1: Normalny proton, kwarki orbitują
+                phaseStr = "Faza 1: Stabilny Proton (u u d)"; phaseColor = "#ffcc00";
+                trails = [];
+                let orbitR = 30;
+                let speed = 5;
+                u1.x = Math.cos(t*speed) * orbitR; u1.z = Math.sin(t*speed) * orbitR; u1.y = Math.sin(t*speed*0.5) * orbitR;
+                u2.x = Math.cos(t*speed + 2.09) * orbitR; u2.z = Math.sin(t*speed + 2.09) * orbitR; u2.y = Math.sin(t*speed*0.5 + 2.09) * orbitR;
+                d1.x = Math.cos(t*speed + 4.18) * orbitR; d1.z = Math.sin(t*speed + 4.18) * orbitR; d1.y = Math.sin(t*speed*0.5 + 4.18) * orbitR;
+                
+                // Rysowanie oddziaływań silnych (gluonów) - linie
+                let pu1 = project(u1.x, u1.y, u1.z);
+                let pu2 = project(u2.x, u2.y, u2.z);
+                let pd1 = project(d1.x, d1.y, d1.z);
+                ctx.strokeStyle = `rgba(255, 255, 255, ${Math.random()*0.3 + 0.1})`;
+                ctx.lineWidth = 2;
+                ctx.beginPath(); ctx.moveTo(pu1.x, pu1.y); ctx.lineTo(pu2.x, pu2.y); ctx.lineTo(pd1.x, pd1.y); ctx.closePath(); ctx.stroke();
+            } 
+            else if (t < 5) {
+                // Faza 2: Wymiana Bozonu X Pati-Salama
+                phaseStr = "Faza 2: Wymiana Bozonu X (Skala M_BCC)"; phaseColor = "#cc55ff";
+                let pt = (t - 3) / 2; // 0 do 1
+                
+                // u2 orbituje normalnie
+                u2.x = Math.cos(3*5 + pt*5 + 2.09) * 30; u2.z = Math.sin(3*5 + pt*5 + 2.09) * 30;
+                
+                // u1 i d1 zderzają się w środku
+                let startU1x = Math.cos(3*5)*30, startU1z = Math.sin(3*5)*30;
+                let startD1x = Math.cos(3*5 + 4.18)*30, startD1z = Math.sin(3*5 + 4.18)*30;
+                
+                u1.x = startU1x * (1 - pt); u1.z = startU1z * (1 - pt);
+                d1.x = startD1x * (1 - pt); d1.z = startD1z * (1 - pt);
+                
+                if (pt > 0.5) {
+                    xBoson.show = true;
+                    xBoson.r = 10 + Math.sin(pt * Math.PI * 10) * 5; // pulsowanie
+                    ctx.fillStyle = `rgba(200, 100, 255, ${(pt-0.5)*2})`;
+                    let pC = project(0,0,0);
+                    ctx.beginPath(); ctx.arc(pC.x, pC.y, 100*pC.s, 0, Math.PI*2); ctx.fill(); // błysk
+                }
+            }
+            else if (t < 8) {
+                // Faza 3: Rozpad na Pozyton i Pion
+                phaseStr = "Faza 3: Przekształcenie w Pozyton i Pion"; phaseColor = "#ffff55";
+                let pt = (t - 5) / 3; // 0 do 1
+                
+                u1.show = false; d1.show = false; // znikają
+                ePlus.show = true; pion.show = true;
+                
+                // u2 i nowa anty-d tworzą Pion
+                pion.x = -pt * 150; pion.y = Math.sin(pt*10)*10; pion.z = 0;
+                
+                // pozyton odlatuje w drugą stronę z dużą siłą
+                ePlus.x = pt * 250; ePlus.y = -pt * 50; ePlus.z = pt * 100;
+                
+                trails.push({x: ePlus.x, y: ePlus.y, z: ePlus.z, c: ePlus.c, life: 1.0});
+                trails.push({x: pion.x, y: pion.y, z: pion.z, c: pion.c, life: 1.0});
+            }
+            else if (t < 11) {
+                // Faza 4: Rozpad Pionu na dwa fotony
+                phaseStr = "Faza 4: Rozpad pionu na 2 fotony (Anihilacja)"; phaseColor = "#00ffff";
+                let pt = (t - 8) / 3;
+                
+                u1.show = false; u2.show = false; d1.show = false;
+                ePlus.show = true; ePlus.x = 250 + pt*100; ePlus.y = -50 - pt*20; ePlus.z = 100 + pt*40;
+                
+                let startPionX = -150;
+                g1.show = true; g2.show = true;
+                
+                // Fotony lecą w przeciwne strony
+                g1.x = startPionX - pt*300; g1.y = pt*200; g1.z = pt*50;
+                g2.x = startPionX + pt*100; g2.y = -pt*200; g2.z = -pt*50;
+                
+                trails.push({x: g1.x, y: g1.y, z: g1.z, c: g1.c, life: 1.0});
+                trails.push({x: g2.x, y: g2.y, z: g2.z, c: g2.c, life: 1.0});
+                trails.push({x: ePlus.x, y: ePlus.y, z: ePlus.z, c: ePlus.c, life: 1.0});
+                
+                if (pt < 0.1) {
+                    let pC = project(startPionX, 0, 0);
+                    ctx.fillStyle = `rgba(0, 255, 255, ${1 - pt*10})`;
+                    ctx.beginPath(); ctx.arc(pC.x, pC.y, 150*pC.s, 0, Math.PI*2); ctx.fill(); // błysk anihilacji
+                }
+            } else {
+                phaseStr = "Resetowanie stanu..."; phaseColor = "#555555";
+            }
+
+            phaseEl.innerText = phaseStr;
+            phaseEl.style.color = phaseColor;
+            phaseEl.style.borderColor = phaseColor;
+
+            // Renderowanie tła kwantowego
+            ctx.fillStyle = 'rgba(255,255,255,0.1)';
+            bgParticles.forEach(bp => {
+                let p = project(bp.x, bp.y, bp.z);
+                if(p.s > 0) { ctx.beginPath(); ctx.arc(p.x, p.y, bp.r*p.s, 0, Math.PI*2); ctx.fill(); }
+            });
+
+            // Aktualizacja i rysowanie śladów (trails)
+            for (let i = trails.length - 1; i >= 0; i--) {
+                let tr = trails[i];
+                tr.life -= 0.05;
+                if (tr.life <= 0) { trails.splice(i, 1); continue; }
+                let p = project(tr.x, tr.y, tr.z);
+                ctx.fillStyle = tr.c;
+                ctx.globalAlpha = tr.life;
+                ctx.beginPath(); ctx.arc(p.x, p.y, 3*p.s, 0, Math.PI*2); ctx.fill();
+                ctx.globalAlpha = 1.0;
+            }
+
+            // Zbieranie cząstek do renderowania i sortowanie po głębi (Z-index)
+            let renderList = [];
+            [u1, u2, d1, ePlus, xBoson, pion, g1, g2].forEach(particle => {
+                if(particle.show) {
+                    let p = project(particle.x, particle.y, particle.z);
+                    renderList.push({...particle, px: p.x, py: p.y, pz: p.z, ps: p.s});
+                }
+            });
+            renderList.sort((a, b) => a.pz - b.pz);
+
+            // Rysowanie cząstek
+            renderList.forEach(p => {
+                drawSphere(p, p.r, p.c, p.blur);
+                
+                // Tekst nad cząstką
+                ctx.fillStyle = '#ffffff';
+                ctx.font = `${Math.max(10, 14*p.ps)}px Arial`;
+                ctx.textAlign = 'center';
+                ctx.fillText(p.name, p.px, p.py - p.r*p.ps - 5);
+            });
+
+            requestAnimationFrame(draw);
+        }
+
+        draw();
+    </script>
+</body>
+</html>

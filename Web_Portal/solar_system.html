@@ -1,0 +1,216 @@
+<!DOCTYPE html>
+<html lang="pl">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>Model 3D Układu Słonecznego</title>
+    <style>
+        body { 
+            margin: 0; 
+            overflow: hidden; 
+            background-color: #050510; 
+            color: white; 
+            font-family: sans-serif; 
+        }
+        canvas { 
+            display: block; 
+        }
+        #info { 
+            position: absolute; 
+            top: 20px; 
+            left: 20px; 
+            z-index: 10; 
+            background: rgba(0,0,0,0.7); 
+            padding: 15px; 
+            border-radius: 8px; 
+            border: 1px solid #444;
+            pointer-events: none;
+            backdrop-filter: blur(4px);
+        }
+        h2 { margin: 0 0 10px 0; font-size: 18px; color: #ffcc00;}
+        p { margin: 0; font-size: 12px; line-height: 1.5; color: #ccc;}
+    </style>
+</head>
+<body>
+    <div id="info">
+        <h2>Układ Słoneczny</h2>
+        <p><b>Przeciągnij myszką (lub palcem)</b>: Obracanie kamery</p>
+        <p><b>Kółko myszy (scroll)</b>: Przybliżanie / Oddalanie</p>
+    </div>
+    <canvas id="solarSystem"></canvas>
+
+    <script>
+        const canvas = document.getElementById('solarSystem');
+        const ctx = canvas.getContext('2d');
+        let width, height;
+
+        function resize() {
+            width = window.innerWidth;
+            height = window.innerHeight;
+            canvas.width = width;
+            canvas.height = height;
+        }
+        window.addEventListener('resize', resize);
+        resize();
+
+        // Ustawienia kamery
+        let tilt = 0.4; // Kąt nachylenia płaszczyzny
+        let rotation = 0; // Kąt obrotu sceny
+        let zoom = Math.min(width, height) / 1000; // Dopasowanie do ekranu
+        
+        // Obsługa interakcji
+        let isDragging = false;
+        let lastX = 0, lastY = 0;
+
+        canvas.addEventListener('mousedown', e => { isDragging = true; lastX = e.clientX; lastY = e.clientY; });
+        canvas.addEventListener('mouseup', () => isDragging = false);
+        canvas.addEventListener('mouseleave', () => isDragging = false);
+        canvas.addEventListener('mousemove', e => {
+            if (isDragging) {
+                let dx = e.clientX - lastX;
+                let dy = e.clientY - lastY;
+                rotation += dx * 0.01;
+                tilt = Math.max(0.05, Math.min(1.0, tilt - dy * 0.005));
+                lastX = e.clientX;
+                lastY = e.clientY;
+            }
+        });
+        
+        // Obsługa interakcji dotykowej (telefony)
+        canvas.addEventListener('touchstart', e => { isDragging = true; lastX = e.touches[0].clientX; lastY = e.touches[0].clientY; });
+        canvas.addEventListener('touchend', () => isDragging = false);
+        canvas.addEventListener('touchmove', e => {
+            if (isDragging) {
+                let dx = e.touches[0].clientX - lastX;
+                let dy = e.touches[0].clientY - lastY;
+                rotation += dx * 0.01;
+                tilt = Math.max(0.05, Math.min(1.0, tilt - dy * 0.005));
+                lastX = e.touches[0].clientX;
+                lastY = e.touches[0].clientY;
+            }
+        });
+
+        canvas.addEventListener('wheel', e => {
+            zoom *= (e.deltaY > 0 ? 0.9 : 1.1);
+        });
+
+        // Dane planet: r = promień, d = dystans od słońca, v = prędkość, color = kolor
+        const planets = [
+            { name: "Merkury", r: 3,  d: 60,  v: 0.04,   color: "#aaaaaa", angle: Math.random()*Math.PI*2 },
+            { name: "Wenus",   r: 7,  d: 100, v: 0.015,  color: "#e3bb76", angle: Math.random()*Math.PI*2 },
+            { name: "Ziemia",  r: 8,  d: 150, v: 0.01,   color: "#2a82d2", angle: Math.random()*Math.PI*2 },
+            { name: "Mars",    r: 5,  d: 200, v: 0.008,  color: "#c1440e", angle: Math.random()*Math.PI*2 },
+            { name: "Jowisz",  r: 22, d: 320, v: 0.002,  color: "#d8ca9d", angle: Math.random()*Math.PI*2 },
+            { name: "Saturn",  r: 18, d: 430, v: 0.0009, color: "#eaddb9", angle: Math.random()*Math.PI*2, rings: true },
+            { name: "Uran",    r: 12, d: 530, v: 0.0004, color: "#d1e7e7", angle: Math.random()*Math.PI*2 },
+            { name: "Neptun",  r: 12, d: 620, v: 0.0001, color: "#5b5ddf", angle: Math.random()*Math.PI*2 }
+        ];
+
+        // Rysowanie sfer z pseudo-oświetleniem (gradient radialny)
+        function drawSphere(x, y, radius, color) {
+            let grad = ctx.createRadialGradient(x - radius*0.3, y - radius*0.3, radius*0.1, x, y, radius);
+            grad.addColorStop(0, '#ffffff');
+            grad.addColorStop(0.3, color);
+            grad.addColorStop(1, '#000000');
+            ctx.beginPath();
+            ctx.arc(x, y, radius, 0, Math.PI * 2);
+            ctx.fillStyle = grad;
+            ctx.fill();
+        }
+
+        // Gwiazdki w tle
+        const stars = Array.from({length: 300}).map(() => ({
+            x: Math.random() * 2000 - 1000,
+            y: Math.random() * 2000 - 1000,
+            size: Math.random() * 1.5,
+            opacity: Math.random()
+        }));
+
+        function draw() {
+            // Tło i czyszczenie ekranu
+            ctx.fillStyle = 'rgba(5, 5, 16, 0.5)'; // Lekki ślad po ruchu planet (motion blur)
+            ctx.fillRect(0, 0, width, height);
+            
+            const cx = width / 2;
+            const cy = height / 2;
+
+            // Rysowanie gwiazd
+            stars.forEach(star => {
+                ctx.fillStyle = `rgba(255, 255, 255, ${star.opacity})`;
+                ctx.beginPath();
+                ctx.arc(cx + star.x, cy + star.y, star.size, 0, Math.PI*2);
+                ctx.fill();
+            });
+
+            // Rysowanie ścieżek orbit
+            ctx.lineWidth = 1;
+            planets.forEach(p => {
+                ctx.beginPath();
+                ctx.ellipse(cx, cy, p.d * zoom, p.d * zoom * tilt, 0, 0, Math.PI * 2);
+                ctx.strokeStyle = 'rgba(255, 255, 255, 0.1)';
+                ctx.stroke();
+            });
+
+            // Perspektywa izometryczna dla obiektów
+            let renderList = planets.map(p => {
+                let currentAngle = p.angle + rotation;
+                let x = Math.cos(currentAngle) * p.d;
+                let z = Math.sin(currentAngle) * p.d;
+                let y = z * tilt; // Spłaszczenie przez nachylenie kamery
+                return { ...p, x: x, y: y, z: z };
+            });
+
+            // Słońce do połączonej tablicy
+            renderList.push({ name: "Słońce", isSun: true, x: 0, y: 0, z: 0, r: 35, color: "#ffb700" });
+
+            // Sortowanie Z-Index (od najdalszych obiektów do najbliższych)
+            renderList.sort((a, b) => a.z - b.z);
+
+            // Renderowanie obiektów
+            renderList.forEach(p => {
+                let drawX = cx + p.x * zoom;
+                let drawY = cy + p.y * zoom;
+                let scaledR = p.r * zoom;
+
+                if (p.isSun) {
+                    ctx.shadowBlur = 60 * zoom;
+                    ctx.shadowColor = '#ff6600';
+                    drawSphere(drawX, drawY, scaledR, p.color);
+                    ctx.shadowBlur = 0; // Reset
+                } else {
+                    // Pierścienie Saturna
+                    if (p.rings) {
+                        ctx.beginPath();
+                        ctx.ellipse(drawX, drawY, scaledR * 2.5, scaledR * 2.5 * tilt, rotation, 0, Math.PI * 2);
+                        ctx.strokeStyle = 'rgba(234, 221, 185, 0.5)';
+                        ctx.lineWidth = 4 * zoom;
+                        ctx.stroke();
+                        
+                        ctx.beginPath();
+                        ctx.ellipse(drawX, drawY, scaledR * 2.1, scaledR * 2.1 * tilt, rotation, 0, Math.PI * 2);
+                        ctx.strokeStyle = 'rgba(200, 180, 150, 0.3)';
+                        ctx.lineWidth = 2 * zoom;
+                        ctx.stroke();
+                    }
+                    
+                    drawSphere(drawX, drawY, scaledR, p.color);
+                    
+                    // Podpisy
+                    ctx.fillStyle = 'rgba(255, 255, 255, 0.8)';
+                    ctx.font = '11px Arial';
+                    ctx.fillText(p.name, drawX + scaledR + 4, drawY + 3);
+                }
+            });
+
+            // Fizyka ruchu
+            planets.forEach(p => {
+                p.angle -= p.v; // Obrót odwrotny do wskazówek zegara
+            });
+
+            requestAnimationFrame(draw);
+        }
+
+        draw(); // Start animacji
+    </script>
+</body>
+</html>

@@ -1,0 +1,245 @@
+<!DOCTYPE html>
+<html lang="pl">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>Model 3D SHZ-BCC</title>
+    <style>
+        body { margin: 0; overflow: hidden; background-color: #020205; color: #fff; font-family: 'Segoe UI', Tahoma, Geneva, Verdana, sans-serif; }
+        canvas { display: block; }
+        #ui-panel {
+            position: absolute; top: 20px; left: 20px; z-index: 10;
+            background: rgba(10, 15, 30, 0.85); padding: 20px; border-radius: 12px;
+            border: 1px solid #3a4a75; pointer-events: none; width: 320px;
+            backdrop-filter: blur(8px); box-shadow: 0 4px 20px rgba(0, 200, 255, 0.2);
+        }
+        h2 { margin: 0 0 10px 0; font-size: 20px; color: #00e5ff; letter-spacing: 1px;}
+        h3 { margin: 15px 0 5px 0; font-size: 14px; color: #a4b4d4;}
+        p { margin: 0 0 10px 0; font-size: 13px; line-height: 1.5; color: #d0d0d0;}
+        .math { font-family: "Courier New", Courier, monospace; color: #ff007f; font-weight: bold; background: rgba(0,0,0,0.5); padding: 4px; border-radius: 4px;}
+        .green { color: #00ff66; }
+    </style>
+</head>
+<body>
+    <div id="ui-panel">
+        <h2>Model SHZ-BCC</h2>
+        <p><b>Horizon Boundary Consistency</b><br>Interaktywna wizualizacja teorii</p>
+        
+        <h3>1. Złącze Horyzontów (Σ)</h3>
+        <p>Dwa przenikające się stożki świetlne ($H^+$ i $H^-$). Ich styk to powierzchnia wymuszająca kwantowe warunki brzegowe.</p>
+        
+        <h3>2. Symetria Stanów $Z_2^3$</h3>
+        <p>Kostka reprezentuje 8 "kanałów" z pracy ($2^3 = 8$). Osie to parametry: orientacja ($s$), kierunek zerowy ($n$), polaryzacja ($p$).</p>
+
+        <h3>3. Kasowanie Energii Próżni</h3>
+        <p>Projekcja (skupienie 8 wierzchołków w jeden centralny singlet) aktywuje warunek:<br>
+        <span class="math">Λ_bare(1 - 2χ) = <span class="green">0</span></span></p>
+
+        <p style="margin-top: 15px; font-size: 11px; color: #888;">[ Obracaj myszką / Przybliżaj scrollem ]</p>
+    </div>
+    
+    <canvas id="shzCanvas"></canvas>
+
+    <script>
+        const canvas = document.getElementById('shzCanvas');
+        const ctx = canvas.getContext('2d');
+        let w, h, cx, cy;
+
+        function resize() {
+            w = window.innerWidth; h = window.innerHeight;
+            canvas.width = w; canvas.height = h;
+            cx = w / 2; cy = h / 2;
+        }
+        window.addEventListener('resize', resize);
+        resize();
+
+        // Kamera i transformacje 3D
+        let rotX = 0.4, rotY = 0.5, zoom = Math.min(w, h) / 600;
+        let isDragging = false;
+        let lastX, lastY;
+
+        window.addEventListener('mousedown', e => { isDragging = true; lastX = e.clientX; lastY = e.clientY; });
+        window.addEventListener('mouseup', () => isDragging = false);
+        window.addEventListener('mousemove', e => {
+            if (isDragging) {
+                rotY -= (e.clientX - lastX) * 0.01;
+                rotX -= (e.clientY - lastY) * 0.01;
+                lastX = e.clientX; lastY = e.clientY;
+            }
+        });
+        window.addEventListener('wheel', e => zoom *= (e.deltaY > 0 ? 0.9 : 1.1));
+
+        // Rzutowanie 3D -> 2D
+        const FL = 1000; // Ogniskowa kamery
+        function project(x, y, z) {
+            // Obrót osi Y
+            let x1 = x * Math.cos(rotY) - z * Math.sin(rotY);
+            let z1 = x * Math.sin(rotY) + z * Math.cos(rotY);
+            // Obrót osi X
+            let y1 = y * Math.cos(rotX) - z1 * Math.sin(rotX);
+            let z2 = y * Math.sin(rotX) + z1 * Math.cos(rotX);
+            
+            let scale = FL / (FL + z2 * zoom);
+            return {
+                x: cx + x1 * zoom * scale,
+                y: cy + y1 * zoom * scale,
+                z: z2,
+                s: scale
+            };
+        }
+
+        // Generowanie stożków świetlnych (H+ i H-)
+        const conePts = [];
+        const coneLines = [];
+        const R = 150, H_cone = 200, segments = 16;
+        for (let i = 0; i < segments; i++) {
+            let angle = (i / segments) * Math.PI * 2;
+            let sx = Math.cos(angle) * R;
+            let sz = Math.sin(angle) * R;
+            // Górny stożek
+            conePts.push({x: sx, y: -H_cone, z: sz});
+            coneLines.push([conePts.length-1, 0]); // linia do środka
+            // Dolny stożek
+            conePts.push({x: sx, y: H_cone, z: sz});
+            coneLines.push([conePts.length-1, 0]); // linia do środka
+        }
+        const centerPt = {x: 0, y: 0, z: 0};
+
+        // Generowanie Kostki 8 stanów (Z2^3)
+        const C = 60; // Rozmiar kostki
+        const cubePts = [];
+        for(let z of [-1, 1]) {
+            for(let y of [-1, 1]) {
+                for(let x of [-1, 1]) {
+                    cubePts.push({
+                        origX: x*C, origY: y*C, origZ: z*C,
+                        label: `|${x>0?'+':'-'}, ${y>0?'ℓ':'n'}, ${z>0?'+':'x'}⟩`
+                    });
+                }
+            }
+        }
+        const cubeEdges = [
+            [0,1],[1,3],[3,2],[2,0], // tył
+            [4,5],[5,7],[7,6],[6,4], // przód
+            [0,4],[1,5],[2,6],[3,7]  // boki
+        ];
+
+        let time = 0;
+
+        function draw() {
+            ctx.fillStyle = '#020205';
+            ctx.fillRect(0, 0, w, h);
+            time += 0.02;
+
+            // Animacja projekcji kostki (oddychanie)
+            let pulse = (Math.sin(time) + 1) / 2; // 0 do 1
+            // gdy pulse dąży do 0, wierzchołki uciekają do środka (projekcja singuletu)
+            let cubeScale = 0.2 + pulse * 1.5; 
+            let glow = 20 + (1-pulse) * 40;
+
+            let pts3D = [];
+            
+            // Renderuj stożki horyzontów (szkic wireframe)
+            ctx.lineWidth = 1;
+            for(let i=0; i<segments; i++) {
+                let angle = (i / segments) * Math.PI * 2;
+                let sx = Math.cos(angle) * R;
+                let sz = Math.sin(angle) * R;
+                
+                let p1 = project(sx, -H_cone, sz);
+                let p2 = project(0, 0, 0); // Złącze
+                let p3 = project(sx, H_cone, sz);
+
+                ctx.strokeStyle = `rgba(0, 150, 255, ${0.1 * p1.s})`;
+                ctx.beginPath(); ctx.moveTo(p1.x, p1.y); ctx.lineTo(p2.x, p2.y); ctx.stroke();
+                
+                ctx.strokeStyle = `rgba(100, 50, 200, ${0.1 * p3.s})`;
+                ctx.beginPath(); ctx.moveTo(p3.x, p3.y); ctx.lineTo(p2.x, p2.y); ctx.stroke();
+                
+                // Koła u podstaw stożków
+                let nextAngle = ((i+1) / segments) * Math.PI * 2;
+                let nx = Math.cos(nextAngle) * R;
+                let nz = Math.sin(nextAngle) * R;
+                
+                let pn1 = project(nx, -H_cone, nz);
+                let pn3 = project(nx, H_cone, nz);
+                
+                ctx.strokeStyle = 'rgba(0, 150, 255, 0.2)';
+                ctx.beginPath(); ctx.moveTo(p1.x, p1.y); ctx.lineTo(pn1.x, pn1.y); ctx.stroke();
+                
+                ctx.strokeStyle = 'rgba(100, 50, 200, 0.2)';
+                ctx.beginPath(); ctx.moveTo(p3.x, p3.y); ctx.lineTo(pn3.x, pn3.y); ctx.stroke();
+            }
+
+            // Centralne złącze (Horizon joint Σ)
+            let center = project(0,0,0);
+            ctx.shadowBlur = glow;
+            ctx.shadowColor = '#00ffff';
+            ctx.fillStyle = '#ffffff';
+            ctx.beginPath(); ctx.arc(center.x, center.y, 4 * center.s, 0, Math.PI*2); ctx.fill();
+            ctx.shadowBlur = 0;
+
+            // Renderuj wektory zerowe L i N na złączu
+            let vecL = project(100, -100, 0);
+            let vecN = project(-100, -100, 0);
+            
+            ctx.lineWidth = 2;
+            ctx.strokeStyle = '#ff0055'; // Wektor L
+            ctx.beginPath(); ctx.moveTo(center.x, center.y); ctx.lineTo(vecL.x, vecL.y); ctx.stroke();
+            ctx.fillStyle = '#ff0055';
+            ctx.font = '14px Arial'; ctx.fillText('ℓ^μ', vecL.x + 5, vecL.y - 5);
+            
+            ctx.strokeStyle = '#00ffaa'; // Wektor N
+            ctx.beginPath(); ctx.moveTo(center.x, center.y); ctx.lineTo(vecN.x, vecN.y); ctx.stroke();
+            ctx.fillStyle = '#00ffaa';
+            ctx.fillText('n^μ', vecN.x - 25, vecN.y - 5);
+
+            // Kostka symetrii Z2^3
+            // Tworzenie rzutów punktów
+            let projCube = cubePts.map(p => {
+                // Rotacja własna kostki na osi Y
+                let cx = p.origX * Math.cos(time*0.5) - p.origZ * Math.sin(time*0.5);
+                let cz = p.origX * Math.sin(time*0.5) + p.origZ * Math.cos(time*0.5);
+                return {
+                    ...project(cx * cubeScale, p.origY * cubeScale, cz * cubeScale),
+                    label: p.label
+                };
+            });
+
+            // Rysowanie krawędzi kostki
+            ctx.lineWidth = 1;
+            ctx.strokeStyle = `rgba(0, 255, 150, ${pulse})`;
+            cubeEdges.forEach(edge => {
+                let p1 = projCube[edge[0]], p2 = projCube[edge[1]];
+                ctx.beginPath(); ctx.moveTo(p1.x, p1.y); ctx.lineTo(p2.x, p2.y); ctx.stroke();
+            });
+
+            // Rysowanie wierzchołków i etykiet
+            ctx.fillStyle = `rgba(0, 255, 200, ${pulse})`;
+            ctx.shadowBlur = 10;
+            ctx.shadowColor = '#00ff99';
+            projCube.forEach(p => {
+                ctx.beginPath(); ctx.arc(p.x, p.y, 3 * p.s, 0, Math.PI*2); ctx.fill();
+                if(pulse > 0.4) {
+                    ctx.font = `${Math.max(8, 11*p.s)}px monospace`;
+                    ctx.fillText(p.label, p.x + 6, p.y + 3);
+                }
+            });
+            ctx.shadowBlur = 0;
+
+            // Pokazywanie efektu uśrednienia
+            if(pulse < 0.2) {
+                ctx.fillStyle = '#00ff66';
+                ctx.font = 'bold 24px monospace';
+                ctx.textAlign = 'center';
+                ctx.fillText('Singlet |u⟩ = Wyzerowanie Λ', center.x, center.y - 30);
+                ctx.textAlign = 'left';
+            }
+
+            requestAnimationFrame(draw);
+        }
+
+        draw();
+    </script>
+</body>
+</html>
